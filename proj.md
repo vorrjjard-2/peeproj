@@ -219,7 +219,6 @@ Project
 
 Concept
   ├── id, name, slug, definition, aliases
-  ├── created by → User
   ├── has many → Project (via ProjectConcept)
   ├── has many → Concept (related, via ConceptRelation — self-referential many-to-many)
   └── has many → ConceptEdit (edit history)
