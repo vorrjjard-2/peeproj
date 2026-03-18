@@ -1,0 +1,319 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Users ───────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  bio           String?
+  links         String[]  // external URLs (GitHub, personal site, etc.)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Auth
+  accounts Account[]
+  sessions Session[]
+
+  // Projects
+  ownedProjects        Project[]             @relation("ProjectOwner")
+  contributions        ProjectContributor[]
+  sentInvitations      Invitation[]          @relation("InvitationSender")
+  receivedInvitations  Invitation[]          @relation("InvitationReceiver")
+
+  // Social
+  comments   Comment[]
+  upvotes    Upvote[]
+  bookmarks  Bookmark[]
+  followers  Follow[] @relation("Following") // users who follow this user
+  following  Follow[] @relation("Followers") // users this user follows
+
+  // Concepts
+  createdConcepts Concept[]     @relation("ConceptCreator")
+  conceptEdits    ConceptEdit[]
+}
+
+// ─── NextAuth Models ─────────────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Projects ────────────────────────────────────────────────────────
+
+enum ProjectStatus {
+  IDEA
+  IN_PROGRESS
+  COMPLETED
+  ARCHIVED
+}
+
+enum ProjectVisibility {
+  PUBLIC
+  UNLISTED
+}
+
+model Project {
+  id           String            @id @default(cuid())
+  title        String
+  slug         String            @unique
+  description  String            // markdown
+  repoUrl      String?
+  demoUrl      String?
+  instructions String?           // markdown
+  status       ProjectStatus     @default(IDEA)
+  visibility   ProjectVisibility @default(PUBLIC)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  // Owner
+  ownerId String
+  owner   User   @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  // Contributors
+  contributors ProjectContributor[]
+
+  // Concepts (tags)
+  concepts ProjectConcept[]
+
+  // Inspiration / Remix links
+  inspiredBy  ProjectInspiration[] @relation("InspiredProject")
+  remixes     ProjectInspiration[] @relation("SourceProject")
+
+  // Media
+  screenshots Screenshot[]
+
+  // Social
+  comments  Comment[]
+  upvotes   Upvote[]
+  bookmarks Bookmark[]
+
+  // Invitations
+  invitations Invitation[]
+
+  @@index([ownerId])
+  @@index([createdAt])
+}
+
+model Screenshot {
+  id        String   @id @default(cuid())
+  url       String
+  alt       String?
+  order     Int      @default(0)
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model ProjectContributor {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  joinedAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+}
+
+// ─── Inspiration / Remix ─────────────────────────────────────────────
+
+model ProjectInspiration {
+  id                String  @id @default(cuid())
+  sourceProjectId   String  // the original project
+  inspiredProjectId String  // the remix / inspired project
+  isPrimary         Boolean @default(false) // true if this was the initial "Remix This" link
+  createdAt         DateTime @default(now())
+
+  sourceProject   Project @relation("SourceProject", fields: [sourceProjectId], references: [id], onDelete: Cascade)
+  inspiredProject Project @relation("InspiredProject", fields: [inspiredProjectId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceProjectId, inspiredProjectId])
+}
+
+// ─── Concepts (Zettelkasten Tags) ────────────────────────────────────
+
+model Concept {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  slug       String   @unique
+  definition String?  // markdown
+  aliases    String[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Creator
+  createdById String
+  createdBy   User   @relation("ConceptCreator", fields: [createdById], references: [id])
+
+  // Projects tagged with this concept
+  projects ProjectConcept[]
+
+  // Related concepts (self-referential many-to-many)
+  relatedTo   ConceptRelation[] @relation("ConceptA")
+  relatedFrom ConceptRelation[] @relation("ConceptB")
+
+  // Edit history
+  edits ConceptEdit[]
+}
+
+model ProjectConcept {
+  id        String @id @default(cuid())
+  projectId String
+  conceptId String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  concept Concept @relation(fields: [conceptId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, conceptId])
+}
+
+model ConceptRelation {
+  id         String @id @default(cuid())
+  conceptAId String
+  conceptBId String
+
+  conceptA Concept @relation("ConceptA", fields: [conceptAId], references: [id], onDelete: Cascade)
+  conceptB Concept @relation("ConceptB", fields: [conceptBId], references: [id], onDelete: Cascade)
+
+  @@unique([conceptAId, conceptBId])
+}
+
+model ConceptEdit {
+  id            String   @id @default(cuid())
+  conceptId     String
+  editorId      String
+  previousDef   String?  // snapshot of the previous definition
+  newDef        String
+  editedAt      DateTime @default(now())
+
+  concept Concept @relation(fields: [conceptId], references: [id], onDelete: Cascade)
+  editor  User    @relation(fields: [editorId], references: [id])
+}
+
+// ─── Social ──────────────────────────────────────────────────────────
+
+model Comment {
+  id        String   @id @default(cuid())
+  body      String   // markdown
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Author
+  authorId String
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  // Project
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // Threading
+  parentId String?
+  parent   Comment?  @relation("CommentThread", fields: [parentId], references: [id])
+  replies  Comment[] @relation("CommentThread")
+
+  @@index([projectId])
+  @@index([parentId])
+}
+
+model Upvote {
+  id        String   @id @default(cuid())
+  userId    String
+  projectId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId])
+}
+
+model Bookmark {
+  id        String   @id @default(cuid())
+  userId    String
+  projectId String
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId])
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("Followers", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("Following", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+}
+
+// ─── Invitations ─────────────────────────────────────────────────────
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model Invitation {
+  id        String           @id @default(cuid())
+  status    InvitationStatus @default(PENDING)
+  createdAt DateTime         @default(now())
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  senderId String
+  sender   User   @relation("InvitationSender", fields: [senderId], references: [id])
+
+  receiverId String
+  receiver   User   @relation("InvitationReceiver", fields: [receiverId], references: [id])
+
+  @@unique([projectId, receiverId])
+}
